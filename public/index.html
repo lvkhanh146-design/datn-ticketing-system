@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🎫 Đặt Vé Concert Real-Time — DATN Ticketing System</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- QRCode.js CDN để vẽ mã QR vé điện tử -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    @keyframes pulse-glow {
+      0%, 100% { box-shadow: 0 0 15px rgba(239, 68, 68, 0.6); }
+      50% { box-shadow: 0 0 25px rgba(239, 68, 68, 0.9); }
+    }
+    .seat {
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .seat:hover:not(.seat-sold):not(.seat-holding) {
+      transform: scale(1.25);
+      z-index: 20;
+    }
+    .seat-available {
+      background-color: #10b981; /* Emerald 500 */
+      box-shadow: 0 2px 4px rgba(16, 185, 129, 0.2);
+    }
+    .seat-holding {
+      background-color: #f59e0b; /* Amber 500 */
+      animation: pulse 1.5s infinite;
+      cursor: not-allowed;
+    }
+    .seat-sold {
+      background-color: #ef4444; /* Red 500 */
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+    .seat-selected {
+      background-color: #8b5cf6 !important; /* Purple 500 */
+      box-shadow: 0 0 12px #a78bfa;
+      transform: scale(1.2);
+      border: 2px solid #ffffff;
+    }
+    .stage-glow {
+      background: linear-gradient(180deg, rgba(139, 92, 246, 0.3) 0%, rgba(30, 41, 59, 0) 100%);
+      clip-path: polygon(10% 0%, 90% 0%, 100% 100%, 0% 100%);
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans selection:bg-purple-500 selection:text-white">
+
+  <!-- ================= TOP NAVBAR ================= -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-500/30">
+          <i data-lucide="ticket" class="w-6 h-6 text-white"></i>
+        </div>
+        <div>
+          <h1 class="font-bold text-lg leading-tight bg-gradient-to-r from-purple-400 to-indigo-200 bg-clip-text text-transparent">
+            DATN TICKETING SYSTEM
+          </h1>
+          <p class="text-xs text-slate-400">Hệ thống bán vé phân tán & chống Double-Booking</p>
+        </div>
+      </div>
+
+      <!-- Real-time Status Badge & User Switcher -->
+      <div class="flex items-center space-x-4">
+        <!-- SSE Indicator -->
+        <div id="sse-badge" class="flex items-center space-x-2 px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700 text-xs text-slate-300">
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" id="sse-dot"></span>
+          <span id="sse-text">Đang kết nối Real-time...</span>
+        </div>
+
+        <!-- User Selector (Tiện lợi để test 2 tab 2 người dùng khác nhau) -->
+        <div class="flex items-center space-x-2 bg-slate-800/80 px-3 py-1 rounded-lg border border-slate-700">
+          <i data-lucide="user" class="w-4 h-4 text-purple-400"></i>
+          <span class="text-xs text-slate-400">Bạn là:</span>
+          <select id="user-select" class="bg-transparent text-xs font-semibold text-purple-300 focus:outline-none cursor-pointer">
+            <option value="user-alpha" class="bg-slate-900 text-white">Khách hàng A (Tab 1)</option>
+            <option value="user-beta" class="bg-slate-900 text-white">Khách hàng B (Tab 2)</option>
+            <option value="user-gamma" class="bg-slate-900 text-white">Khách hàng C</option>
+          </select>
+        </div>
+
+        <!-- Link to Swagger UI -->
+        <a href="/api-docs" target="_blank" class="flex items-center space-x-1.5 text-xs text-slate-400 hover:text-purple-400 px-3 py-1.5 rounded-lg border border-slate-700/60 hover:border-purple-500/50 transition">
+          <i data-lucide="book-open" class="w-4 h-4"></i>
+          <span>Swagger API Docs</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= MAIN CONTENT ================= -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-4 gap-6">
+
+    <!-- LEFT: SEAT MAP & STAGE (3 CỘT) -->
+    <div class="lg:col-span-3 flex flex-col bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 backdrop-blur shadow-xl">
+      
+      <!-- Event Info Header -->
+      <div class="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 mb-6 gap-4">
+        <div>
+          <div class="flex items-center space-x-3 mb-1">
+            <span class="px-2.5 py-1 text-xs font-semibold rounded-md bg-purple-500/10 text-purple-400 border border-purple-500/20 uppercase tracking-wider">
+              🔥 Đang mở bán vé
+            </span>
+            <!-- Dropdown chọn sự kiện để xem đúng concert 500 ghế -->
+            <select id="event-select" onchange="onEventSelectChanged()" class="bg-slate-800 text-xs font-medium text-purple-300 border border-slate-700 rounded-lg px-2.5 py-1 focus:outline-none focus:border-purple-500 cursor-pointer">
+              <option>Đang nạp sự kiện...</option>
+            </select>
+          </div>
+          <h2 id="event-title" class="text-2xl font-black mt-1 text-white">Đang tải sự kiện...</h2>
+          <p id="event-desc" class="text-sm text-slate-400 flex items-center gap-2 mt-1">
+            <i data-lucide="map-pin" class="w-4 h-4 text-purple-400"></i>
+            <span>Sân vận động Quốc Gia Mỹ Đình • Bắt đầu lúc 20:00</span>
+          </p>
+        </div>
+
+        <!-- Statistics Counter -->
+        <div class="flex items-center space-x-4 bg-slate-950/60 px-4 py-2.5 rounded-xl border border-slate-800 text-xs">
+          <div>
+            <p class="text-slate-500 uppercase tracking-wider">Ghế trống</p>
+            <p id="stat-available" class="text-lg font-bold text-emerald-400">0</p>
+          </div>
+          <div class="w-px h-8 bg-slate-800"></div>
+          <div>
+            <p class="text-slate-500 uppercase tracking-wider">Đã bán</p>
+            <p id="stat-sold" class="text-lg font-bold text-rose-400">0</p>
+          </div>
+          <div class="w-px h-8 bg-slate-800"></div>
+          <div>
+            <p class="text-slate-500 uppercase tracking-wider">Lấp đầy</p>
+            <p id="stat-fill" class="text-lg font-bold text-purple-400">0%</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- SÂN KHẤU (STAGE) -->
+      <div class="relative w-full max-w-xl mx-auto mb-8 text-center">
+        <div class="h-10 bg-gradient-to-r from-purple-600 via-indigo-500 to-purple-600 rounded-lg flex items-center justify-center font-bold tracking-widest text-white shadow-lg shadow-purple-500/20 text-sm uppercase">
+          🎤 SÂN KHẤU BIỂU DIỄN CHÍNH (STAGE)
+        </div>
+        <div class="h-12 stage-glow w-full mx-auto"></div>
+        <p class="text-[11px] text-slate-500 tracking-wider uppercase mt-1">Khán đài hướng nhìn chính diện</p>
+      </div>
+
+      <!-- CHÚ THÍCH MÀU SẮC (LEGEND) -->
+      <div class="flex flex-wrap items-center justify-center gap-6 mb-6 text-xs text-slate-300">
+        <div class="flex items-center space-x-2">
+          <span class="w-4 h-4 rounded-md seat-available inline-block"></span>
+          <span>Còn trống (Available)</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="w-4 h-4 rounded-md seat-selected inline-block"></span>
+          <span>Đang chọn (Selected)</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="w-4 h-4 rounded-md seat-holding inline-block"></span>
+          <span>Đang giữ chỗ (Holding)</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="w-4 h-4 rounded-md seat-sold inline-block"></span>
+          <span>Đã bán (Sold)</span>
+        </div>
+      </div>
+
+      <!-- LƯỚI GHẾ NGỒI (SEAT GRID CONTAINER) -->
+      <div class="flex-1 overflow-x-auto pb-4">
+        <div id="seat-map-wrapper" class="min-w-[650px] flex flex-col items-center space-y-6">
+          <!-- Sẽ được nạp động từ API bằng JavaScript -->
+          <div class="flex items-center justify-center py-20 text-slate-500">
+            <i data-lucide="loader" class="w-6 h-6 animate-spin mr-2 text-purple-400"></i>
+            <span>Đang nạp sơ đồ ghế thời gian thực...</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- RIGHT: CHECKOUT & TICKET PANEL (1 CỘT) -->
+    <div class="flex flex-col space-y-6">
+      
+      <!-- Checkout Drawer Box -->
+      <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-5 backdrop-blur shadow-xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+          <h3 class="font-bold text-base text-white flex items-center gap-2">
+            <i data-lucide="shopping-bag" class="w-4 h-4 text-purple-400"></i>
+            <span>Ghế Đang Chọn</span>
+          </h3>
+          <span id="selected-count" class="bg-purple-500/20 text-purple-300 text-xs font-bold px-2 py-0.5 rounded-full">
+            0 ghế
+          </span>
+        </div>
+
+        <!-- Selected Seat Details -->
+        <div id="selected-seat-card" class="bg-slate-950/80 border border-slate-800 rounded-xl p-4 mb-4 text-sm text-slate-400">
+          <p class="text-center italic text-xs py-4 text-slate-500">
+            Vui lòng bấm chọn một chiếc ghế màu xanh trên sơ đồ để tiến hành giữ chỗ.
+          </p>
+        </div>
+
+        <!-- Price Breakdown -->
+        <div class="space-y-2 border-t border-slate-800/80 pt-3 mb-4 text-xs">
+          <div class="flex justify-between text-slate-400">
+            <span>Giá vé:</span>
+            <span id="price-subtotal" class="font-semibold text-slate-200">0 đ</span>
+          </div>
+          <div class="flex justify-between text-slate-400">
+            <span>Phí bảo lưu chỗ (10 phút):</span>
+            <span class="font-semibold text-emerald-400">Miễn phí</span>
+          </div>
+          <div class="flex justify-between text-base font-bold text-white pt-2 border-t border-slate-800">
+            <span>Tổng thanh toán:</span>
+            <span id="price-total" class="text-purple-400 text-lg">0 đ</span>
+          </div>
+        </div>
+
+        <!-- Action Button -->
+        <button id="btn-book" disabled class="w-full py-3.5 px-4 rounded-xl font-bold text-sm bg-slate-800 text-slate-500 cursor-not-allowed transition flex items-center justify-center space-x-2 shadow-lg">
+          <i data-lucide="lock" class="w-4 h-4"></i>
+          <span>XÁC NHẬN GIỮ CHỖ (BOOK)</span>
+        </button>
+
+        <p class="text-[11px] text-slate-500 text-center mt-3 leading-relaxed">
+          🔒 Bảo vệ bởi <span class="text-slate-400 font-semibold">Redis Distributed Lock</span> & <span class="text-slate-400 font-semibold">PostgreSQL ACID Transaction</span>
+        </p>
+      </div>
+
+      <!-- Real-Time Activity Log -->
+      <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-5 backdrop-blur flex-1 flex flex-col shadow-xl">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center justify-between">
+          <span>Nhật ký Real-Time (SSE)</span>
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        </h4>
+        <div id="activity-log" class="flex-1 overflow-y-auto space-y-2 text-xs font-mono max-h-56 pr-1">
+          <p class="text-slate-500 italic text-[11px]">Đang theo dõi thay đổi ghế trực tiếp...</p>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- ================= PAYMENT & TICKET MODAL ================= -->
+  <div id="payment-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700/80 rounded-3xl max-w-md w-full p-6 shadow-2xl relative">
+      
+      <!-- Close Button -->
+      <button onclick="closeModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+
+      <!-- Step 1: Simulated Payment -->
+      <div id="modal-step-pay">
+        <div class="text-center mb-5">
+          <div class="w-12 h-12 bg-purple-500/20 text-purple-400 rounded-2xl flex items-center justify-center mx-auto mb-3">
+            <i data-lucide="credit-card" class="w-6 h-6"></i>
+          </div>
+          <h3 class="text-xl font-bold text-white">Thanh Toán Đơn Hàng</h3>
+          <p class="text-xs text-slate-400 mt-1">Đơn hàng đã được giữ an toàn trên hệ thống</p>
+        </div>
+
+        <div class="bg-slate-950/80 rounded-2xl p-4 border border-slate-800 mb-5 space-y-2 text-xs">
+          <div class="flex justify-between">
+            <span class="text-slate-500">Mã đơn hàng:</span>
+            <span id="modal-order-id" class="font-mono text-purple-300 font-semibold truncate max-w-[200px]">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Vị trí ghế:</span>
+            <span id="modal-seat-name" class="font-bold text-white">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Hạn giữ chỗ:</span>
+            <span class="text-amber-400 font-medium">10 phút (Redis Lock)</span>
+          </div>
+          <div class="flex justify-between pt-2 border-t border-slate-800 text-sm font-bold">
+            <span class="text-slate-300">Tổng thanh toán:</span>
+            <span id="modal-amount" class="text-emerald-400">500,000 đ</span>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <button onclick="confirmPayment('VNPAY')" class="w-full py-3 px-4 rounded-xl font-bold text-xs bg-blue-600 hover:bg-blue-500 text-white transition flex items-center justify-center space-x-2">
+            <span>Thanh toán qua Cổng VNPAY (Giả lập)</span>
+          </button>
+          <button onclick="confirmPayment('MOMO')" class="w-full py-3 px-4 rounded-xl font-bold text-xs bg-pink-600 hover:bg-pink-500 text-white transition flex items-center justify-center space-x-2">
+            <span>Thanh toán qua MoMo (Giả lập)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Step 2: Issued Ticket with QR Code -->
+      <div id="modal-step-ticket" class="hidden text-center">
+        <div class="w-12 h-12 bg-emerald-500/20 text-emerald-400 rounded-2xl flex items-center justify-center mx-auto mb-2">
+          <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+        </div>
+        <h3 class="text-xl font-bold text-white">Xuất Vé Thành Công!</h3>
+        <p class="text-xs text-slate-400 mb-4">Vui lòng lưu lại mã QR để check-in tại cổng sự kiện</p>
+
+        <!-- Ticket Card -->
+        <div class="bg-gradient-to-b from-slate-950 to-slate-900 border border-purple-500/30 rounded-2xl p-5 mb-5 shadow-inner">
+          <div id="qrcode-container" class="bg-white p-3 rounded-xl inline-block shadow-md mb-3"></div>
+          <p id="ticket-qr-text" class="font-mono text-xs text-purple-300 mb-1">-</p>
+          <p id="ticket-seat-label" class="text-sm font-black text-white">GHẾ VIP A-12</p>
+          <p class="text-[11px] text-slate-400">Trạng thái: <span class="text-emerald-400 font-bold">ACTIVE (Hợp Lệ)</span></p>
+        </div>
+
+        <button onclick="closeModal()" class="w-full py-3 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-white transition">
+          Hoàn tất & Đóng
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ================= JAVASCRIPT CORE ================= -->
+  <script>
+    // Trạng thái ứng dụng (Client State)
+    let allEvents = [];
+    let currentEvent = null;
+    let seatsData = [];
+    let selectedSeat = null;
+    let sseSource = null;
+    let currentOrder = null;
+
+    // Khởi tạo icons Lucide
+    function refreshIcons() {
+      if (window.lucide) {
+        lucide.createIcons();
+      }
+    }
+
+    // 1. Tải sự kiện và nạp sơ đồ ghế ban đầu
+    async function initApp() {
+      try {
+        // Tải danh sách người dùng mẫu vào dropdown
+        await loadDemoUsers();
+
+        const res = await fetch('/api/events');
+        const data = await res.json();
+
+        if (data.success && data.data.length > 0) {
+          allEvents = data.data;
+
+          // Nạp danh sách sự kiện vào Dropdown
+          const eventSelect = document.getElementById('event-select');
+          eventSelect.innerHTML = '';
+          allEvents.forEach((ev, idx) => {
+            const opt = document.createElement('option');
+            opt.value = ev.id;
+            opt.className = 'bg-slate-900 text-white';
+            const totalCapacity = ev.zones?.reduce((sum, z) => sum + (z.capacity || 0), 0);
+            opt.textContent = `${ev.name} ${totalCapacity ? '(' + totalCapacity + ' chỗ)' : ''}`;
+            if (idx === 0) opt.selected = true;
+            eventSelect.appendChild(opt);
+          });
+
+          // Ưu tiên chọn sự kiện đầu tiên (sự kiện mới nhất vừa tạo)
+          await switchEvent(allEvents[0]);
+        } else {
+          document.getElementById('seat-map-wrapper').innerHTML = `
+            <div class="p-8 text-center text-slate-400">
+              <p class="text-base font-semibold mb-2">Chưa có sự kiện nào trong CSDL!</p>
+              <p class="text-xs text-slate-500">Vui lòng chạy lệnh <code class="bg-slate-800 px-2 py-1 rounded text-purple-400">npm run seed:bulk</code> để tạo concert mẫu.</p>
+            </div>
+          `;
+        }
+      } catch (err) {
+        console.error('Lỗi khởi tạo:', err);
+      }
+    }
+
+    // Đổi sự kiện hiển thị khi người dùng chọn trên dropdown
+    async function onEventSelectChanged() {
+      const selectedId = document.getElementById('event-select').value;
+      const targetEvent = allEvents.find(e => e.id === selectedId);
+      if (targetEvent) {
+        await switchEvent(targetEvent);
+      }
+    }
+
+    // Chuyển đổi và tải lại dữ liệu của sự kiện
+    async function switchEvent(ev) {
+      currentEvent = ev;
+      document.getElementById('event-title').textContent = currentEvent.name;
+      document.getElementById('event-desc').innerHTML = `
+        <i data-lucide="map-pin" class="w-4 h-4 text-purple-400 inline"></i>
+        <span>${currentEvent.description || 'Sân Vận Động Mỹ Đình'}</span>
+      `;
+      refreshIcons();
+      deselectSeat();
+
+      // Tải danh sách ghế của sự kiện được chọn
+      await loadSeats(currentEvent.id);
+
+      // Kết nối Real-Time SSE cho sự kiện này
+      connectSSE(currentEvent.id);
+    }
+
+    // Tải danh sách tài khoản demo từ DB để tránh lỗi Foreign Key
+    async function loadDemoUsers() {
+      try {
+        const res = await fetch('/api/auth/demo-users');
+        const json = await res.json();
+        if (json.success && json.data.length > 0) {
+          const select = document.getElementById('user-select');
+          select.innerHTML = '';
+          json.data.forEach((u, idx) => {
+            const opt = document.createElement('option');
+            opt.value = u.id;
+            opt.className = 'bg-slate-900 text-white';
+            opt.textContent = `${u.name} (${u.email})`;
+            if (idx === 0) opt.selected = true;
+            select.appendChild(opt);
+          });
+        }
+      } catch (e) {
+        console.error('Lỗi nạp demo users:', e);
+      }
+    }
+
+    // 2. Lấy danh sách ghế từ backend API
+    async function loadSeats(eventId) {
+      try {
+        const res = await fetch(`/api/events/${eventId}/seats`);
+        const json = await res.json();
+
+        if (json.success) {
+          seatsData = json.data;
+          renderSeatMap(seatsData);
+          updateStatistics();
+        }
+      } catch (err) {
+        console.error('Lỗi tải ghế:', err);
+      }
+    }
+
+    // 3. Render giao diện sơ đồ ghế theo khu vực (Zones)
+    function renderSeatMap(seats) {
+      const wrapper = document.getElementById('seat-map-wrapper');
+      wrapper.innerHTML = '';
+
+      // Gom nhóm ghế theo Hàng (Row: A, B, C...)
+      const rowsMap = {};
+      seats.forEach(seat => {
+        if (!rowsMap[seat.seatRow]) {
+          rowsMap[seat.seatRow] = [];
+        }
+        rowsMap[seat.seatRow].push(seat);
+      });
+
+      // Sắp xếp các ghế trong từng hàng theo thứ tự số tăng dần
+      Object.keys(rowsMap).sort().forEach(rowName => {
+        const rowSeats = rowsMap[rowName].sort((a, b) => a.seatNumber - b.seatNumber);
+
+        const rowDiv = document.createElement('div');
+        rowDiv.className = 'flex items-center space-x-1.5 sm:space-x-2';
+
+        // Nhãn hàng ghế bên trái
+        const label = document.createElement('span');
+        label.className = 'w-6 text-center text-xs font-bold text-slate-400 font-mono';
+        label.textContent = rowName;
+        rowDiv.appendChild(label);
+
+        // Render từng nút ghế
+        rowSeats.forEach(seat => {
+          const seatBtn = document.createElement('button');
+          seatBtn.id = `seat-btn-${seat.id}`;
+          seatBtn.setAttribute('data-seat-id', seat.id);
+          seatBtn.setAttribute('data-seat-row', seat.seatRow);
+          seatBtn.setAttribute('data-seat-num', seat.seatNumber);
+          seatBtn.setAttribute('title', `Ghế ${seat.seatRow}${seat.seatNumber} - ${seat.status}`);
+
+          let statusClass = 'seat-available';
+          if (seat.status === 'HOLDING') statusClass = 'seat-holding';
+          if (seat.status === 'SOLD') statusClass = 'seat-sold';
+
+          seatBtn.className = `seat w-6 h-6 sm:w-7 sm:h-7 rounded-md text-[10px] font-bold flex items-center justify-center font-mono text-white ${statusClass}`;
+          seatBtn.textContent = seat.seatNumber;
+
+          // Sự kiện click chọn ghế
+          seatBtn.onclick = () => onSeatClick(seat);
+
+          rowDiv.appendChild(seatBtn);
+        });
+
+        wrapper.appendChild(rowDiv);
+      });
+    }
+
+    // 4. Xử lý khi người dùng click vào một chiếc ghế
+    function onSeatClick(seat) {
+      // Tìm trạng thái mới nhất từ bộ nhớ client
+      const currentSeatState = seatsData.find(s => s.id === seat.id) || seat;
+
+      if (currentSeatState.status === 'SOLD') {
+        alert(`Ghế ${seat.seatRow}${seat.seatNumber} đã được bán thành công cho người khác!`);
+        return;
+      }
+
+      if (currentSeatState.status === 'HOLDING') {
+        alert(`Ghế ${seat.seatRow}${seat.seatNumber} đang có người khác thao tác giao dịch!`);
+        return;
+      }
+
+      // Nếu click lại ghế đang chọn -> Bỏ chọn
+      if (selectedSeat && selectedSeat.id === seat.id) {
+        deselectSeat();
+        return;
+      }
+
+      // Bỏ chọn ghế cũ nếu có
+      if (selectedSeat) {
+        const oldBtn = document.getElementById(`seat-btn-${selectedSeat.id}`);
+        if (oldBtn) oldBtn.classList.remove('seat-selected');
+      }
+
+      // Chọn ghế mới
+      selectedSeat = seat;
+      const newBtn = document.getElementById(`seat-btn-${seat.id}`);
+      if (newBtn) newBtn.classList.add('seat-selected');
+
+      // Cập nhật thẻ Checkout bên phải
+      const card = document.getElementById('selected-seat-card');
+      card.innerHTML = `
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-bold text-white text-base">Hàng ${seat.seatRow} - Số ${seat.seatNumber}</span>
+          <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">VIP/STD</span>
+        </div>
+        <p class="text-xs text-slate-400">Mã ghế: <code class="text-slate-300 text-[11px]">${seat.id.slice(0, 18)}...</code></p>
+      `;
+
+      document.getElementById('selected-count').textContent = '1 ghế';
+      document.getElementById('price-subtotal').textContent = '500,000 đ';
+      document.getElementById('price-total').textContent = '500,000 đ';
+
+      // Kích hoạt nút Book
+      const btn = document.getElementById('btn-book');
+      btn.disabled = false;
+      btn.className = 'w-full py-3.5 px-4 rounded-xl font-bold text-sm bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white cursor-pointer transition flex items-center justify-center space-x-2 shadow-lg shadow-purple-500/30';
+      btn.onclick = () => submitBooking(seat.id);
+    }
+
+    function deselectSeat() {
+      if (selectedSeat) {
+        const btn = document.getElementById(`seat-btn-${selectedSeat.id}`);
+        if (btn) btn.classList.remove('seat-selected');
+      }
+      selectedSeat = null;
+      document.getElementById('selected-seat-card').innerHTML = `
+        <p class="text-center italic text-xs py-4 text-slate-500">
+          Vui lòng bấm chọn một chiếc ghế màu xanh trên sơ đồ để tiến hành giữ chỗ.
+        </p>
+      `;
+      document.getElementById('selected-count').textContent = '0 ghế';
+      document.getElementById('price-subtotal').textContent = '0 đ';
+      document.getElementById('price-total').textContent = '0 đ';
+
+      const btn = document.getElementById('btn-book');
+      btn.disabled = true;
+      btn.className = 'w-full py-3.5 px-4 rounded-xl font-bold text-sm bg-slate-800 text-slate-500 cursor-not-allowed transition flex items-center justify-center space-x-2 shadow-lg';
+    }
+
+    // 5. Gửi yêu cầu đặt vé đến API (/api/book)
+    async function submitBooking(seatId) {
+      const btn = document.getElementById('btn-book');
+      const originalText = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin"></i><span>Đang xác thực khóa Redis...</span>`;
+      refreshIcons();
+
+      // Lấy ID người dùng thực từ dropdown
+      const userId = document.getElementById('user-select').value;
+      if (!userId) {
+        alert('Vui lòng chọn hoặc nạp tài khoản người dùng!');
+        btn.innerHTML = originalText;
+        refreshIcons();
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/book', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, seatId }),
+        });
+
+        const data = await res.json();
+
+        if (res.ok && data.success) {
+          currentOrder = data.data;
+          logActivity(`✅ Đặt chỗ thành công ghế ${selectedSeat.seatRow}${selectedSeat.seatNumber}. Mã đơn: ${currentOrder.id.slice(0,8)}`, 'text-emerald-400');
+          openPaymentModal(currentOrder, selectedSeat);
+          deselectSeat();
+        } else {
+          logActivity(`❌ Thất bại: ${data.message}`, 'text-rose-400');
+          alert(`Thông báo: ${data.message}`);
+          // Tải lại để cập nhật trạng thái mới nhất
+          loadSeats(currentEvent.id);
+        }
+      } catch (err) {
+        alert('Lỗi kết nối tới máy chủ!');
+      } finally {
+        btn.innerHTML = originalText;
+        refreshIcons();
+      }
+    }
+
+    // 6. Kết nối Server-Sent Events (SSE) để đổi màu ghế thời gian thực
+    function connectSSE(eventId) {
+      if (sseSource) {
+        sseSource.close();
+      }
+
+      sseSource = new EventSource(`/api/events/${eventId}/seats/stream`);
+
+      const sseBadge = document.getElementById('sse-badge');
+      const sseDot = document.getElementById('sse-dot');
+      const sseText = document.getElementById('sse-text');
+
+      sseSource.onopen = () => {
+        sseDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        sseText.textContent = 'Real-time: Đang bật';
+        logActivity('⚡ Đã kết nối kênh Real-Time SSE', 'text-purple-400');
+      };
+
+      sseSource.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+
+          if (payload.type === 'SEAT_UPDATED') {
+            onSeatStateChanged(payload.seatId, payload.status);
+          }
+        } catch (e) {
+          // Gói tin heartbeat thông thường
+        }
+      };
+
+      sseSource.onerror = () => {
+        sseDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping';
+        sseText.textContent = 'Đang kết nối lại...';
+      };
+    }
+
+    // 7. Nhận sự kiện Real-Time và đổi màu ghế trực tiếp
+    function onSeatStateChanged(seatId, newStatus) {
+      // Cập nhật bộ nhớ dữ liệu
+      const target = seatsData.find(s => s.id === seatId);
+      if (target) {
+        target.status = newStatus;
+      }
+
+      const btn = document.getElementById(`seat-btn-${seatId}`);
+      if (btn) {
+        // Xóa các class trạng thái cũ
+        btn.classList.remove('seat-available', 'seat-holding', 'seat-sold', 'seat-selected');
+
+        if (newStatus === 'AVAILABLE') btn.classList.add('seat-available');
+        if (newStatus === 'HOLDING') btn.classList.add('seat-holding');
+        if (newStatus === 'SOLD') {
+          btn.classList.add('seat-sold');
+          // Hiệu ứng chớp sáng cảnh báo khi ghế vừa bị mua
+          btn.style.animation = 'pulse-glow 0.8s ease-in-out 2';
+        }
+
+        const row = btn.getAttribute('data-seat-row');
+        const num = btn.getAttribute('data-seat-num');
+        logActivity(`📢 [Real-time] Ghế ${row}${num} vừa chuyển sang: [${newStatus}]`, newStatus === 'SOLD' ? 'text-rose-400' : 'text-emerald-400');
+      }
+
+      updateStatistics();
+    }
+
+    // 8. Cập nhật số liệu thống kê trên thanh trên
+    function updateStatistics() {
+      const available = seatsData.filter(s => s.status === 'AVAILABLE').length;
+      const sold = seatsData.filter(s => s.status === 'SOLD').length;
+      const total = seatsData.length;
+      const fillRate = total > 0 ? Math.round((sold / total) * 100) : 0;
+
+      document.getElementById('stat-available').textContent = available;
+      document.getElementById('stat-sold').textContent = sold;
+      document.getElementById('stat-fill').textContent = `${fillRate}%`;
+    }
+
+    function logActivity(text, colorClass = 'text-slate-400') {
+      const container = document.getElementById('activity-log');
+      const time = new Date().toLocaleTimeString('vi-VN');
+      const p = document.createElement('p');
+      p.className = `${colorClass} text-[11px] leading-relaxed`;
+      p.innerHTML = `<span class="text-slate-600">[${time}]</span> ${text}`;
+      container.prepend(p);
+    }
+
+    // 9. Mở Modal Thanh Toán
+    function openPaymentModal(order, seat) {
+      document.getElementById('modal-step-pay').classList.remove('hidden');
+      document.getElementById('modal-step-ticket').classList.add('hidden');
+      document.getElementById('modal-order-id').textContent = order.id;
+      document.getElementById('modal-seat-name').textContent = `Hàng ${seat.seatRow} - Số ${seat.seatNumber}`;
+      document.getElementById('modal-amount').textContent = `${(order.totalAmount || 500000).toLocaleString('vi-VN')} đ`;
+      document.getElementById('payment-modal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('payment-modal').classList.add('hidden');
+    }
+
+    // 10. Xác nhận thanh toán (Gọi Webhook giả lập)
+    async function confirmPayment(method) {
+      if (!currentOrder) return;
+
+      try {
+        const res = await fetch('/api/payment/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: currentOrder.id,
+            status: 'SUCCESS',
+            method: method,
+          }),
+        });
+
+        const data = await res.json();
+        if (data.success) {
+          // Chuyển sang màn hình hiển thị vé QR
+          document.getElementById('modal-step-pay').classList.add('hidden');
+          document.getElementById('modal-step-ticket').classList.remove('hidden');
+
+          const qrText = `TICKET-${currentOrder.id.slice(0,8)}-VERIFIED`;
+          document.getElementById('ticket-qr-text').textContent = qrText;
+
+          // Sinh mã QR code
+          const qrContainer = document.getElementById('qrcode-container');
+          qrContainer.innerHTML = '';
+          new QRCode(qrContainer, {
+            text: qrText,
+            width: 140,
+            height: 140,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.H,
+          });
+
+          refreshIcons();
+        } else {
+          alert('Thanh toán thất bại: ' + data.message);
+        }
+      } catch (err) {
+        alert('Lỗi xác nhận webhook thanh toán!');
+      }
+    }
+
+    // Khởi chạy khi nạp trang
+    window.addEventListener('DOMContentLoaded', () => {
+      initApp();
+      refreshIcons();
+    });
+  </script>
+</body>
+</html>

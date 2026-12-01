@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment variables (Bảo mật thông tin DB & Redis)
+.env
+src/.env
+
+# Local load test binary
+k6.exe
+*.msi
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
